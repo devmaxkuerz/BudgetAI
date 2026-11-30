@@ -39,3 +39,7 @@ def get_config():
         "currency": settings.DEFAULT_CURRENCY,
         "review_mode": settings.RECEIPT_REVIEW_MODE
     }
+from database.models import Base
+from database.connection import engine
+
+Base.metadata.create_all(bind=engine)
