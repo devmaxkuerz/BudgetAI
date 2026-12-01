@@ -1,9 +1,8 @@
-from auth.security import create_access_token
-
-from fastapi import APIRouter
+from fastapi import APIRouter, Header
 from sqlalchemy.orm import Session
 import bcrypt
 
+from auth.security import create_access_token, verify_token
 from database.connection import SessionLocal
 from database.models import User
 
@@ -19,10 +18,7 @@ def users_test():
 
 
 @router.post("/users/register")
-def register_user(
-    email: str,
-    password: str
-):
+def register_user(email: str, password: str):
     db: Session = SessionLocal()
 
     hashed_password = bcrypt.hashpw(
@@ -50,10 +46,7 @@ def register_user(
 
 
 @router.post("/users/login")
-def login_user(
-    email: str,
-    password: str
-):
+def login_user(email: str, password: str):
     db: Session = SessionLocal()
 
     user = db.query(User).filter(
@@ -62,7 +55,6 @@ def login_user(
 
     if not user:
         db.close()
-
         return {
             "success": False,
             "message": "Benutzer nicht gefunden"
@@ -84,9 +76,38 @@ def login_user(
     token = create_access_token(user.id)
 
     return {
-    "access_token": token,
-    "token_type": "bearer",
-    "user_id": user.id,
-    "email": user.email,
-    "role": user.role
-}
+        "access_token": token,
+        "token_type": "bearer",
+        "user_id": user.id,
+        "email": user.email,
+        "role": user.role
+    }
+
+
+@router.get("/users/me")
+def get_current_user(
+    authorization: str = Header(None)
+):
+    return {
+        "authorization": authorization
+    }
+
+
+@router.get("/users")
+def get_users():
+    db: Session = SessionLocal()
+
+    users = db.query(User).all()
+
+    result = []
+
+    for user in users:
+        result.append({
+            "id": user.id,
+            "email": user.email,
+            "role": user.role
+        })
+
+    db.close()
+
+    return result
