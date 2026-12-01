@@ -3,36 +3,68 @@
 import { useState } from "react";
 
 export default function Home() {
-  const [message, setMessage] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [result, setResult] = useState("");
 
-  async function testBackend() {
-    const response = await fetch(
-      "http://localhost:8000/"
-    );
+  async function login() {
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:8000/users/login?email=${encodeURIComponent(email)}&password=${encodeURIComponent(password)}`,
+        {
+          method: "POST",
+        }
+      );
 
-    const data = await response.json();
+      const data = await response.json();
 
-    setMessage(
-      `${data.app} - ${data.status}`
-    );
+      if (data.access_token) {
+        localStorage.setItem(
+          "access_token",
+          data.access_token
+        );
+
+        window.location.href = "/dashboard";
+      } else {
+        setResult("❌ Login fehlgeschlagen");
+      }
+    } catch (error) {
+      setResult("❌ Backend nicht erreichbar");
+    }
   }
 
   return (
     <main className="p-10">
-      <h1 className="text-4xl font-bold mb-6">
-        BudgetAI
+      <h1 className="text-4xl font-bold mb-8">
+        BudgetAI Login
       </h1>
 
-      <button
-        onClick={testBackend}
-        className="bg-blue-500 text-white px-4 py-2 rounded"
-      >
-        Backend testen
-      </button>
+      <div className="flex flex-col gap-4 max-w-md">
+        <input
+          type="email"
+          placeholder="E-Mail"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          className="border p-3 rounded"
+        />
 
-      <p className="mt-6">
-        {message}
-      </p>
+        <input
+          type="password"
+          placeholder="Passwort"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          className="border p-3 rounded"
+        />
+
+        <button
+          onClick={login}
+          className="bg-blue-500 text-white p-3 rounded"
+        >
+          Login
+        </button>
+
+        <p>{result}</p>
+      </div>
     </main>
   );
 }
