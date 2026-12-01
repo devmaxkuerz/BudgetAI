@@ -1,3 +1,5 @@
+from auth.security import create_access_token
+
 from fastapi import APIRouter
 from sqlalchemy.orm import Session
 import bcrypt
@@ -79,10 +81,12 @@ def login_user(
             "message": "Falsches Passwort"
         }
 
+    token = create_access_token(user.id)
+
     return {
-        "success": True,
-        "message": "Login erfolgreich",
-        "user_id": user.id,
-        "email": user.email,
-        "role": user.role
-    }
+    "access_token": token,
+    "token_type": "bearer",
+    "user_id": user.id,
+    "email": user.email,
+    "role": user.role
+}
