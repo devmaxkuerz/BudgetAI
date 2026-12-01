@@ -1,8 +1,11 @@
 from fastapi import APIRouter
+from sqlalchemy.orm import Session
+import bcrypt
+
+from database.connection import SessionLocal
+from database.models import User
 
 router = APIRouter()
-
-users = []
 
 
 @router.get("/users/test")
@@ -18,20 +21,68 @@ def register_user(
     email: str,
     password: str
 ):
-    user = {
-        "email": email,
-        "password": password,
-        "role": "user"
-    }
+    db: Session = SessionLocal()
 
-    users.append(user)
+    hashed_password = bcrypt.hashpw(
+        password.encode("utf-8"),
+        bcrypt.gensalt()
+    ).decode("utf-8")
+
+    user = User(
+        email=email,
+        password=hashed_password,
+        role="user"
+    )
+
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+
+    db.close()
 
     return {
         "message": "Benutzer erstellt",
-        "email": email
+        "id": user.id,
+        "email": user.email
     }
 
 
-@router.get("/users")
-def get_users():
-    return users
+@router.post("/users/login")
+def login_user(
+    email: str,
+    password: str
+):
+    db: Session = SessionLocal()
+
+    user = db.query(User).filter(
+        User.email == email
+    ).first()
+
+    if not user:
+        db.close()
+
+        return {
+            "success": False,
+            "message": "Benutzer nicht gefunden"
+        }
+
+    valid_password = bcrypt.checkpw(
+        password.encode("utf-8"),
+        user.password.encode("utf-8")
+    )
+
+    db.close()
+
+    if not valid_password:
+        return {
+            "success": False,
+            "message": "Falsches Passwort"
+        }
+
+    return {
+        "success": True,
+        "message": "Login erfolgreich",
+        "user_id": user.id,
+        "email": user.email,
+        "role": user.role
+    }
