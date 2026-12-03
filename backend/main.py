@@ -1,21 +1,34 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from config.settings import settings
 from users.routes import router as users_router
+from receipts.routes import router as receipts_router
+
+from database.models import Base
+from database.connection import engine
 
 app = FastAPI()
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000"
-    ],
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
 app.include_router(users_router)
+app.include_router(receipts_router)
+
+app.mount(
+    "/uploads",
+    StaticFiles(directory="uploads"),
+    name="uploads"
+)
+
+Base.metadata.create_all(bind=engine)
 
 
 @app.get("/")
@@ -39,7 +52,3 @@ def get_config():
         "currency": settings.DEFAULT_CURRENCY,
         "review_mode": settings.RECEIPT_REVIEW_MODE
     }
-from database.models import Base
-from database.connection import engine
-
-Base.metadata.create_all(bind=engine)
