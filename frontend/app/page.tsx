@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { getApiBase } from "./receipt-data";
 
 export default function Home() {
   const [email, setEmail] = useState("");
@@ -10,7 +11,7 @@ export default function Home() {
   async function login() {
     try {
       const response = await fetch(
-        `http://127.0.0.1:8000/users/login?email=${encodeURIComponent(email)}&password=${encodeURIComponent(password)}`,
+        `${getApiBase()}/users/login?email=${encodeURIComponent(email)}&password=${encodeURIComponent(password)}`,
         {
           method: "POST",
         }
