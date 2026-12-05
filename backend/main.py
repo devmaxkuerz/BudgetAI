@@ -50,5 +50,7 @@ def health():
 def get_config():
     return {
         "currency": settings.DEFAULT_CURRENCY,
-        "review_mode": settings.RECEIPT_REVIEW_MODE
+        "review_mode": settings.RECEIPT_REVIEW_MODE,
+        "ocr_review_threshold": settings.OCR_REVIEW_THRESHOLD,
+        "ocr_confirm_at_100": settings.OCR_CONFIRM_AT_100,
     }
