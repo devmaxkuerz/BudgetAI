@@ -1,0 +1,10 @@
+.env
+.env.*
+venv/
+.venv/
+uploads/
+.receipt-drafts/
+**/__pycache__/
+**/*.db
+**/*.sqlite
+**/*.sqlite3

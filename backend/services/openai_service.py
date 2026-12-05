@@ -7,9 +7,13 @@ from io import BytesIO
 
 from PIL import Image, ImageOps
 
-client = OpenAI(
-    api_key=settings.OPENAI_API_KEY
-)
+client = OpenAI(api_key=settings.OPENAI_API_KEY) if settings.OPENAI_ENABLED else None
+
+
+def get_client():
+    if client is None:
+        raise ValueError("KI Vision ist erst nach dem Einrichten eines OpenAI-API-Schlüssels verfügbar.")
+    return client
 
 
 def classify_product(product_name):
@@ -30,7 +34,7 @@ Beispiel:
 }}
 """
 
-    response = client.chat.completions.create(
+    response = get_client().chat.completions.create(
         model="gpt-4o-mini",
         messages=[
             {
@@ -92,7 +96,7 @@ def analyze_receipt_image(image_path, detail_image=None):
         })
         images.append(receipt_image_input(detail_image))
 
-    response = client.chat.completions.create(
+    response = get_client().chat.completions.create(
         model="gpt-4o",
         messages=[
             {

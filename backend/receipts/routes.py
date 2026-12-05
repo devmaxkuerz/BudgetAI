@@ -17,6 +17,7 @@ else:
     register_heif_opener()
 
 import pytesseract
+import logging
 import re
 import os
 
@@ -29,7 +30,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field, FiniteFloat
-from sqlalchemy import text as sql_text
+from sqlalchemy import func, text as sql_text
 
 from database.connection import SessionLocal
 from database.models import Receipt, ReceiptItem
@@ -42,9 +43,10 @@ from services.openai_service import (
 )
 
 router = APIRouter()
+logger = logging.getLogger("uvicorn.error")
 
 UPLOAD_FOLDER = "uploads"
-DRAFT_FOLDER = Path(".receipt-drafts")
+DRAFT_FOLDER = settings.DATA_DIR / ".receipt-drafts"
 
 RECEIPT_AMOUNT = re.compile(
     r"(?<![\w.,])(?P<leading>[-+−–])?\s*"
@@ -321,9 +323,13 @@ class ReceiptReview(BaseModel):
     currency: Literal["CHF", "EUR"] | None = None
     source: Literal["OCR", "VISION"] = "VISION"
 
-pytesseract.pytesseract.tesseract_cmd = (
-    r"C:\Program Files\Tesseract-OCR\tesseract.exe"
-)
+tesseract_cmd = os.getenv("TESSERACT_CMD")
+if tesseract_cmd:
+    pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
+elif os.name == "nt":
+    windows_tesseract = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
+    if windows_tesseract.is_file():
+        pytesseract.pytesseract.tesseract_cmd = str(windows_tesseract)
 
 
 @router.post("/receipts/upload")
@@ -338,7 +344,7 @@ def upload_receipt(
     filename = f"{draft_id.hex}{suffix}"
 
     # Keep the original file outside the public uploads directory during review.
-    DRAFT_FOLDER.mkdir(exist_ok=True)
+    DRAFT_FOLDER.mkdir(parents=True, exist_ok=True)
     draft_image = DRAFT_FOLDER / filename
     converted_image = None
     try:
@@ -376,11 +382,6 @@ def upload_receipt(
         if converted_image is not None:
             converted_image.unlink(missing_ok=True)
         raise
-
-    print("=" * 50)
-    print("OCR TEXT")
-    print(text)
-    print("=" * 50)
 
     cleaned_lines = [line.strip() for line in text.splitlines() if line.strip()]
 
@@ -476,11 +477,6 @@ def upload_receipt(
                 "Post Finance"
             )
 
-    print("=" * 50)
-    print("PARSED ITEMS")
-    print(parsed_items)
-    print("=" * 50)
-
     if not store:
         store = next(
             (line for line in cleaned_lines[:6]
@@ -504,7 +500,7 @@ def upload_receipt(
 
     currency = currency or receipt_currency(text) or settings.DEFAULT_CURRENCY
     needs_review = ocr_confidence < settings.OCR_REVIEW_THRESHOLD
-    print(f"OCR CONFIDENCE: {ocr_confidence}")
+    logger.info("OCR-Prüfwert %s, erkannte Positionen %s", ocr_confidence, len(parsed_items))
 
     if ocr_confidence == 100:
         use_ai = False
@@ -540,8 +536,8 @@ def upload_receipt(
             },
         }
 
-    image_path = os.path.join(UPLOAD_FOLDER, filename)
-    draft_image.replace(image_path)
+    image_path = (Path(UPLOAD_FOLDER) / filename).as_posix()
+    draft_image.replace(settings.UPLOAD_DIR / filename)
     db = SessionLocal()
     receipt = Receipt(
         user_id=1,
@@ -571,18 +567,13 @@ def upload_receipt(
         brand = None
         category = None
 
-        if use_ai:
+        if use_ai and settings.OPENAI_ENABLED:
 
             try:
 
                 ai_result = classify_product(
                     product["name"]
                 )
-
-                print("=" * 50)
-                print("AI RESULT")
-                print(ai_result)
-                print("=" * 50)
 
                 normalized_name = normalize_product_name(ai_result.get("normalized_name")) or normalized_name
 
@@ -601,8 +592,7 @@ def upload_receipt(
 
             except Exception as error:
 
-                print("OPENAI FEHLER")
-                print(error)
+                logger.warning("KI-Klassifizierung fehlgeschlagen: %s", type(error).__name__)
 
         receipt_item = ReceiptItem(
             receipt_id=receipt_id,
@@ -649,6 +639,9 @@ def vision_receipt(
     receipt_id: int | None = Form(None),
     draft_id: UUID | None = Form(None),
 ):
+    if not settings.OPENAI_ENABLED:
+        return {"success": False, "error": "KI Vision benötigt einen eingerichteten OpenAI-API-Schlüssel."}
+
     if draft_id is not None:
         metadata = load_draft(draft_id)
         image_path = DRAFT_FOLDER / metadata["filename"]
@@ -660,12 +653,18 @@ def vision_receipt(
             receipt = db.get(Receipt, receipt_id)
             if receipt is None:
                 return {"success": False, "error": "Receipt not found"}
-            image_path = receipt.image_path
+            image_path = (
+                settings.UPLOAD_DIR / Path(receipt.image_path.replace("\\", "/")).name
+                if receipt.image_path else None
+            )
             ocr_text = receipt.raw_ocr_text
             detail_text = None
             currency = receipt.currency
     else:
         raise HTTPException(422, "Eine Beleg- oder Entwurfs-ID ist erforderlich.")
+
+    if not image_path:
+        return {"success": False, "error": "Zu diesem Beleg ist kein Originalfoto gespeichert."}
 
     try:
         with Image.open(image_path) as original:
@@ -683,7 +682,8 @@ def vision_receipt(
             result["currency"] = currency or settings.DEFAULT_CURRENCY
         return {"success": True, "vision": result}
     except Exception as error:
-        return {"success": False, "error": str(error)}
+        logger.warning("KI Vision fehlgeschlagen: %s", type(error).__name__)
+        return {"success": False, "error": "KI Vision konnte den Beleg nicht analysieren."}
 
 
 @router.put("/receipts/drafts/{draft_id}")
@@ -699,8 +699,8 @@ def accept_receipt(draft_id: UUID, review: ReceiptReview):
             )
 
         saved = db.query(Receipt).filter(
-            Receipt.image_path.startswith(
-                os.path.join(UPLOAD_FOLDER, f"{draft_id.hex}."),
+            func.replace(Receipt.image_path, "\\", "/").startswith(
+                f"{UPLOAD_FOLDER}/{draft_id.hex}.",
                 autoescape=True,
             )
         ).first()
@@ -709,7 +709,7 @@ def accept_receipt(draft_id: UUID, review: ReceiptReview):
 
         metadata = load_draft(draft_id)
         draft_image = DRAFT_FOLDER / metadata["filename"]
-        image_path = os.path.join(UPLOAD_FOLDER, metadata["filename"])
+        image_path = (Path(UPLOAD_FOLDER) / metadata["filename"]).as_posix()
 
         receipt = Receipt(
             user_id=1,
@@ -742,7 +742,7 @@ def accept_receipt(draft_id: UUID, review: ReceiptReview):
             for item in review.items
         ])
         db.flush()
-        shutil.copyfile(draft_image, image_path)
+        shutil.copyfile(draft_image, settings.UPLOAD_DIR / metadata["filename"])
 
     for path in (draft_image, DRAFT_FOLDER / f"{draft_id.hex}.review.json"):
         try:
